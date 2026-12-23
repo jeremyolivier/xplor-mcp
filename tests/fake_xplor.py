@@ -6,6 +6,7 @@ Response shapes only cover the fields the client reads.
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import unquote
 
@@ -31,6 +32,7 @@ def slot(
 class FakeXplor:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.windows: list[tuple[str, str]] = []
         self.emails: list[str] = []
         self.refreshes = 0
         self.expires_in = 3600
@@ -57,6 +59,24 @@ class FakeXplor:
                 "refresh_token": self.valid_refresh_token,
                 "user_id": "user-1",
                 "expires_in": self.expires_in,
+            },
+        )
+
+    def _slots(self, params: httpx2.QueryParams) -> httpx2.Response:
+        """Like Xplor: three days unless `to` is given, and never more than 15 days apart."""
+        first = date.fromisoformat(params["from"])
+        last = date.fromisoformat(params.get("to") or f"{first + timedelta(days=2)}")
+        if not 0 <= (last - first).days <= 15:
+            return httpx2.Response(400, json={"errorKey": "validation_error"})
+        self.windows.append((f"{first}", f"{last}"))
+        items = [s for s in self.slots if f"{first}" <= s["startDate"][:10] <= f"{last}"]
+        return httpx2.Response(
+            200,
+            json={
+                "items": items,
+                "from": f"{first}",
+                "to": f"{last}",
+                "nextPage": f"/slots?from={last + timedelta(days=1)}",
             },
         )
 
@@ -96,9 +116,7 @@ class FakeXplor:
             size = int(request.url.params["pageSize"])
             return httpx2.Response(200, json={"items": self.bookings[:size]})
         if path.endswith("/bookings/slots"):
-            start = request.url.params["from"]
-            items = [s for s in self.slots if s["startDate"][:10] >= start]
-            return httpx2.Response(200, json={"items": items})
+            return self._slots(request.url.params)
         if path.endswith(("/book", "/cancel")):
             return httpx2.Response(204)
         return httpx2.Response(404, json={"message": "not found"})

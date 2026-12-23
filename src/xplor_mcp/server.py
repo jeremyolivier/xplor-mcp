@@ -18,13 +18,14 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
-from xplor_mcp.client import Slot, XplorClient, XplorError
+from xplor_mcp.client import SLOTS_WINDOW_DAYS, Slot, XplorClient, XplorError
 from xplor_mcp.oauth import XplorOAuthProvider
 from xplor_mcp.session import renew
 from xplor_mcp.store import device_id, load
 
 BASE_URL = os.environ.get("XPLOR_MCP_BASE_URL", "http://127.0.0.1:8000")
 TIMEZONE = ZoneInfo(os.environ.get("XPLOR_MCP_TIMEZONE", "Europe/Paris"))
+MAX_LIST_DAYS = 92  # keeps one list_slots call to a few requests to Xplor
 _ICON_PATH = Path(__file__).parent / "static" / "icon.svg"
 _ICON_URL = f"{BASE_URL.rstrip('/')}/favicon.ico"
 
@@ -165,18 +166,30 @@ def whoami() -> dict[str, Any]:
 @mcp.tool(title="List classes", annotations=READ)
 def list_slots(
     from_date: Annotated[date, Field(description="First day, YYYY-MM-DD")],
-    to_date: Annotated[date | None, Field(description="Last day included, YYYY-MM-DD")] = None,
+    to_date: Annotated[
+        date | None,
+        Field(
+            description="Last day included, YYYY-MM-DD, "
+            f"at most {MAX_LIST_DAYS} days in all. Without it, 3 days are listed."
+        ),
+    ] = None,
     activity: Annotated[
         str | None, Field(description="Keep classes whose name contains this text")
     ] = None,
     only_bookable: Annotated[bool, Field(description="Hide classes that can't be booked")] = False,
     club_id: ClubId = None,
 ) -> list[dict[str, object]]:
-    """List class slots from `from_date` onward, optionally filtered."""
+    """List class slots from `from_date` to `to_date`, optionally filtered."""
     if to_date is not None and to_date < from_date:
         raise ToolError("to_date is before from_date.")
+    if to_date is not None and (to_date - from_date).days >= MAX_LIST_DAYS:
+        raise ToolError(f"Ask for {MAX_LIST_DAYS} days at most.")
     with _session() as client:
-        slots = client.list_slots(_account_id(client, club_id), from_date.isoformat())
+        slots = client.list_slots(
+            _account_id(client, club_id),
+            from_date.isoformat(),
+            to_date.isoformat() if to_date else None,
+        )
     return [
         {
             "id": slot.id,
@@ -188,8 +201,7 @@ def list_slots(
             "cancellable": slot.cancellable,
         }
         for slot in slots
-        if (to_date is None or slot.start[:10] <= to_date.isoformat())
-        and (activity is None or activity.casefold() in slot.activity.casefold())
+        if (activity is None or activity.casefold() in slot.activity.casefold())
         and (slot.bookable or not only_bookable)
     ]
 
@@ -209,8 +221,11 @@ def book(slot_id: str, club_id: ClubId = None) -> str:
     """Book a class slot by its id, as returned by list_slots."""
     with _session() as client:
         account_id = _account_id(client, club_id)
-        # A slot missing from the list isn't refused here: Xplor has the last word.
-        for slot in client.list_slots(account_id, _today().isoformat()):
+        # Only the days one request can cover are checked. A slot missing from the
+        # list isn't refused here: Xplor has the last word.
+        today = _today()
+        last = today + timedelta(days=SLOTS_WINDOW_DAYS - 1)
+        for slot in client.list_slots(account_id, today.isoformat(), last.isoformat()):
             if slot.id == slot_id:
                 _check_bookable(slot)
         client.book(account_id, slot_id)
@@ -233,8 +248,11 @@ def book_class(
     """
     with _session() as client:
         account_id = _account_id(client, club_id)
-        # Ask from the day before: around midnight Xplor may file a class under another day.
-        slots = client.list_slots(account_id, (day - timedelta(days=1)).isoformat())
+        # Ask for the days around it: near midnight Xplor may file a class under another day.
+        around = timedelta(days=1)
+        slots = client.list_slots(
+            account_id, (day - around).isoformat(), (day + around).isoformat()
+        )
         slot = _find_class(slots, activity, day, time)
         _check_bookable(slot)
         client.book(account_id, slot.id)

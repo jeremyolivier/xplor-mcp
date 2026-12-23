@@ -21,7 +21,16 @@ CLIENT_SECRET = (
 
 
 class XplorError(RuntimeError):
-    """Raised when the Xplor API returns an error response."""
+    """Raised when the Xplor API returns an error response or cannot be reached."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+    @property
+    def rejected(self) -> bool:
+        """True when Xplor refused the request itself, rather than being unavailable."""
+        return self.status_code is not None and 400 <= self.status_code < 500
 
 
 @dataclass(slots=True)
@@ -201,8 +210,7 @@ class XplorClient:
         return {"authorization": f"Bearer {self.tokens.access_token}"}
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        r = self._http.get(path, params=params, headers=self._auth_header(True))
-        return self._unwrap(r)
+        return self._send("GET", path, params=params, headers=self._auth_header(True))
 
     def _post(
         self,
@@ -210,11 +218,20 @@ class XplorClient:
         json: dict[str, Any] | None = None,
         authenticated: bool = True,
     ) -> Any:
-        r = self._http.post(path, json=json, headers=self._auth_header(authenticated))
+        return self._send("POST", path, json=json, headers=self._auth_header(authenticated))
+
+    def _send(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            r = self._http.request(method, path, **kwargs)
+        except httpx2.TransportError as e:
+            raise XplorError(f"Xplor is unreachable: {type(e).__name__}") from e
         return self._unwrap(r)
 
     @staticmethod
     def _unwrap(r: httpx2.Response) -> Any:
         if r.is_error:
-            raise XplorError(f"{r.status_code} {r.request.method} {r.request.url}: {r.text}")
+            raise XplorError(
+                f"{r.status_code} {r.request.method} {r.request.url}: {r.text}",
+                status_code=r.status_code,
+            )
         return r.json() if r.content else None

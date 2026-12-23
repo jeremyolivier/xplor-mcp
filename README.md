@@ -28,6 +28,9 @@ your bookings or act on your account, and I (the person running this
 server) never see your password, only Xplor's own one-time login code
 exchange.
 
+The login page names the app asking for access and the site you will be sent to.
+Only continue if you started the connection yourself.
+
 ### Available tools
 
 | Tool | What it does |

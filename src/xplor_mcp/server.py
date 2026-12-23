@@ -56,6 +56,11 @@ async def _login_confirm(request: Request):
     return await oauth_provider.login_confirm(request)
 
 
+@mcp.custom_route("/xplor/login/cancel", methods=["POST"])
+async def _login_cancel(request: Request):
+    return await oauth_provider.login_cancel(request)
+
+
 @contextmanager
 def _session() -> Generator[XplorClient]:
     access_token = get_access_token()

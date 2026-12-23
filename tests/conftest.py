@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.fake_xplor import FakeXplor
-from xplor_mcp import oauth, server, store
+from xplor_mcp import login_pages, server, store
 from xplor_mcp.client import XplorClient
 
 
@@ -23,7 +23,7 @@ def xplor(monkeypatch: pytest.MonkeyPatch) -> FakeXplor:
     """Route every XplorClient built by the server to an in-memory fake."""
     fake = FakeXplor()
     fake_client = partial(XplorClient, transport=fake.transport)
-    for module in (oauth, server):
+    for module in (login_pages, server):
         monkeypatch.setattr(module, "XplorClient", fake_client)
         monkeypatch.setattr(module, "device_id", lambda: "test-device")
     return fake

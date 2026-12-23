@@ -51,24 +51,11 @@ async def _healthz(request: Request) -> Response:
     return PlainTextResponse("ok")
 
 
-@mcp.custom_route("/xplor/login", methods=["GET"])
-async def _login_page(request: Request):
-    return await oauth_provider.login_page(request)
-
-
-@mcp.custom_route("/xplor/login/start", methods=["POST"])
-async def _login_start(request: Request):
-    return await oauth_provider.login_start(request)
-
-
-@mcp.custom_route("/xplor/login/confirm", methods=["POST"])
-async def _login_confirm(request: Request):
-    return await oauth_provider.login_confirm(request)
-
-
-@mcp.custom_route("/xplor/login/cancel", methods=["POST"])
-async def _login_cancel(request: Request):
-    return await oauth_provider.login_cancel(request)
+_login = oauth_provider.login
+mcp.custom_route("/xplor/login", methods=["GET"])(_login.page)
+mcp.custom_route("/xplor/login/start", methods=["POST"])(_login.start)
+mcp.custom_route("/xplor/login/confirm", methods=["POST"])(_login.confirm)
+mcp.custom_route("/xplor/login/cancel", methods=["POST"])(_login.cancel)
 
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=True)
@@ -190,7 +177,7 @@ def cancel(slot_id: str, club_id: ClubId = None) -> str:
 
 
 def main() -> None:
-    mcp.run()
+    mcp.run(transport="http")
 
 
 if __name__ == "__main__":

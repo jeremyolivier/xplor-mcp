@@ -15,7 +15,8 @@ from starlette.testclient import TestClient
 
 from tests.fake_xplor import GOOD_CODE, FakeXplor
 from xplor_mcp import store
-from xplor_mcp.oauth import MAX_CODE_ATTEMPTS, REFRESH_TOKEN_TTL, XplorOAuthProvider
+from xplor_mcp.login_pages import MAX_CODE_ATTEMPTS
+from xplor_mcp.oauth import REFRESH_TOKEN_TTL, XplorOAuthProvider
 from xplor_mcp.ratelimit import RateLimiter
 from xplor_mcp.server import mcp, oauth_provider
 
@@ -25,8 +26,8 @@ VERIFIER = "v" * 64
 
 @pytest.fixture
 def http(xplor: FakeXplor, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setattr(oauth_provider, "_codes_per_email", RateLimiter(5, 3600))
-    monkeypatch.setattr(oauth_provider, "_codes_per_address", RateLimiter(20, 3600))
+    monkeypatch.setattr(oauth_provider.login, "codes_per_email", RateLimiter(5, 3600))
+    monkeypatch.setattr(oauth_provider.login, "codes_per_address", RateLimiter(20, 3600))
     with TestClient(mcp.http_app(), base_url="http://127.0.0.1:8000") as client:
         yield client
 
@@ -146,7 +147,7 @@ def test_an_abandoned_login_expires(
     http: TestClient, xplor: FakeXplor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     txn = authorize(http, register(http))
-    monkeypatch.setattr(oauth_provider._pending_auth[txn], "expires_at", 0)
+    monkeypatch.setattr(oauth_provider.login._authorizations[txn], "expires_at", 0)
     assert start(http, txn).status_code == 400
     assert xplor.emails == []
 

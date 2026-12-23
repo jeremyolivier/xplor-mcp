@@ -16,7 +16,6 @@ dependencies = [
 [project.scripts]
 xplor-mcp = "xplor_mcp.server:main"
 xplor-login = "xplor_mcp.login:main"
-xplor-mcp-server = "xplor_mcp.server:main"
 xplor-backup = "xplor_mcp.backup:main"
 
 [build-system]

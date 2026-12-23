@@ -14,7 +14,8 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import closing
+from collections.abc import Generator
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -64,7 +65,9 @@ class OAuthGrant:
     expires_at: int
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _database() -> Generator[sqlite3.Connection]:
+    """Open the database, commit on success and always close it."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(_SCHEMA)
@@ -72,13 +75,13 @@ def _connect() -> sqlite3.Connection:
         os.chmod(DB_PATH, 0o600)  # no-op on Windows, meaningful on POSIX
     except OSError:
         pass
-    return conn
+    with closing(conn), conn:
+        yield conn
 
 
 def save(tokens: TokenSet) -> None:
     """Upsert a member's token pair, keyed by their Xplor user id."""
-    conn = _connect()
-    with closing(conn), conn:
+    with _database() as conn:
         conn.execute(
             """
             INSERT INTO users (user_id, access_token, refresh_token, expires_at)
@@ -94,8 +97,7 @@ def save(tokens: TokenSet) -> None:
 
 def load(user_id: str) -> TokenSet | None:
     """Read a previously saved token pair for this Xplor user id, or None."""
-    conn = _connect()
-    with closing(conn):
+    with _database() as conn:
         row = conn.execute(
             "SELECT access_token, refresh_token, expires_at FROM users WHERE user_id = ?",
             (user_id,),
@@ -113,15 +115,13 @@ def load(user_id: str) -> TokenSet | None:
 
 def clear(user_id: str) -> None:
     """Delete a member's saved token pair, e.g. to force a fresh login."""
-    conn = _connect()
-    with closing(conn), conn:
+    with _database() as conn:
         conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
 
 
 def save_client(client: OAuthClientInformationFull) -> None:
     """Upsert a single DCR-registered client."""
-    conn = _connect()
-    with closing(conn), conn:
+    with _database() as conn:
         conn.execute(
             """
             INSERT INTO clients (client_id, data) VALUES (?, ?)
@@ -133,8 +133,7 @@ def save_client(client: OAuthClientInformationFull) -> None:
 
 def load_clients() -> dict[str, OAuthClientInformationFull]:
     """Read all previously registered DCR clients, keyed by client id."""
-    conn = _connect()
-    with closing(conn):
+    with _database() as conn:
         rows = conn.execute("SELECT client_id, data FROM clients").fetchall()
     return {
         client_id: OAuthClientInformationFull.model_validate_json(data) for client_id, data in rows
@@ -148,8 +147,7 @@ def _hash(token: str) -> str:
 
 def save_oauth_token(token: str, kind: TokenKind, grant: OAuthGrant) -> None:
     """Store a hash of a token we issued, and drop the expired ones."""
-    conn = _connect()
-    with closing(conn), conn:
+    with _database() as conn:
         conn.execute("DELETE FROM oauth_tokens WHERE expires_at < ?", (int(time.time()),))
         conn.execute(
             """
@@ -171,8 +169,7 @@ def save_oauth_token(token: str, kind: TokenKind, grant: OAuthGrant) -> None:
 
 def load_oauth_token(token: str, kind: TokenKind) -> OAuthGrant | None:
     """Return what an unexpired token gives access to, or None."""
-    conn = _connect()
-    with closing(conn):
+    with _database() as conn:
         row = conn.execute(
             """
             SELECT grant_id, client_id, scopes, subject, expires_at FROM oauth_tokens
@@ -188,16 +185,14 @@ def load_oauth_token(token: str, kind: TokenKind) -> OAuthGrant | None:
 
 def consume_oauth_token(token: str) -> bool:
     """Delete a token; False if it was already gone (used twice, or revoked)."""
-    conn = _connect()
-    with closing(conn), conn:
+    with _database() as conn:
         cursor = conn.execute("DELETE FROM oauth_tokens WHERE token_hash = ?", (_hash(token),))
         return cursor.rowcount == 1
 
 
 def revoke_oauth_grant(token: str) -> None:
     """Delete a token and every other token descending from the same login."""
-    conn = _connect()
-    with closing(conn), conn:
+    with _database() as conn:
         conn.execute(
             """
             DELETE FROM oauth_tokens

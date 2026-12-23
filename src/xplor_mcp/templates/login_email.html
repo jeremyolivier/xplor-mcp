@@ -2,10 +2,25 @@
 {% block content %}
   <h1>Connect your gym account</h1>
   <p class="subtitle">We'll send a one-time code to your email.</p>
+  <div class="consent">
+    <p><strong>{{ client_name }}</strong> will be able to:</p>
+    <ul>
+      <li>see your name, club, classes and bookings</li>
+      <li>book and cancel classes for you</li>
+    </ul>
+    <p class="warning">You will be sent to <strong>{{ destination }}</strong>.
+      Continue only if you started this connection yourself.</p>
+  </div>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/xplor/login/start">
     <input type="hidden" name="txn" value="{{ txn }}">
     <label for="email">Email</label>
-    <input id="email" type="email" name="email" placeholder="you@example.com" required autofocus>
-    <button type="submit">Send code</button>
+    <input id="email" type="email" name="email" value="{{ email }}" placeholder="you@example.com"
+           maxlength="254" required autofocus autocomplete="email">
+    <button type="submit">Allow and send code</button>
+  </form>
+  <form class="actions" method="post" action="/xplor/login/cancel">
+    <input type="hidden" name="txn" value="{{ txn }}">
+    <button class="link" type="submit">Cancel</button>
   </form>
 {% endblock %}

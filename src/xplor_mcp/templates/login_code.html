@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
   <h1>Check your inbox</h1>
-  <p class="subtitle">Enter the code we sent to {{ email }}.</p>
+  <p class="subtitle">Enter the code we sent to {{ email }} to connect
+    <strong>{{ client_name }}</strong> ({{ destination }}).</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/xplor/login/confirm">
     <input type="hidden" name="txn" value="{{ txn }}">
     <label for="code">Code</label>
@@ -9,4 +11,15 @@
            autocomplete="one-time-code">
     <button type="submit">Confirm</button>
   </form>
+  <div class="actions">
+    <form method="post" action="/xplor/login/start">
+      <input type="hidden" name="txn" value="{{ txn }}">
+      <input type="hidden" name="email" value="{{ email }}">
+      <button class="link" type="submit">Send a new code</button>
+    </form>
+    <form method="get" action="/xplor/login">
+      <input type="hidden" name="txn" value="{{ txn }}">
+      <button class="link" type="submit">Use another email</button>
+    </form>
+  </div>
 {% endblock %}

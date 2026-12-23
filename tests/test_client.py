@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 
+import httpx2
 import pytest
 
 from tests.fake_xplor import GOOD_CODE, FakeXplor
@@ -59,3 +60,15 @@ def test_slots_are_parsed_and_ids_are_escaped() -> None:
         ("POST", "/members/v2/user_accounts/acc-1/bookings/slots/b/2+=/book"),
         ("POST", "/members/v2/user_accounts/acc-1/bookings/slots/b/2+=/cancel"),
     ]
+
+
+def test_network_failure_becomes_an_xplor_error() -> None:
+    def fail(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("boom", request=request)
+
+    with (
+        XplorClient(device_id="test", transport=httpx2.MockTransport(fail)) as client,
+        pytest.raises(XplorError, match="unreachable") as caught,
+    ):
+        client.request_login_code("alex@example.com")
+    assert not caught.value.rejected

@@ -12,14 +12,18 @@ from starlette.testclient import TestClient
 
 from tests.fake_xplor import GOOD_CODE, FakeXplor
 from xplor_mcp import store
-from xplor_mcp.server import mcp
+from xplor_mcp.oauth import MAX_CODE_ATTEMPTS
+from xplor_mcp.ratelimit import RateLimiter
+from xplor_mcp.server import mcp, oauth_provider
 
 REDIRECT = "https://client.example/callback"
 VERIFIER = "v" * 64
 
 
 @pytest.fixture
-def http(xplor: FakeXplor) -> Iterator[TestClient]:
+def http(xplor: FakeXplor, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setattr(oauth_provider, "_codes_per_email", RateLimiter(5, 3600))
+    monkeypatch.setattr(oauth_provider, "_codes_per_address", RateLimiter(20, 3600))
     with TestClient(mcp.http_app(), base_url="http://127.0.0.1:8000") as client:
         yield client
 
@@ -109,3 +113,85 @@ def test_refresh_token_belongs_to_one_client(http: TestClient) -> None:
 
 def test_mcp_endpoint_requires_a_token(http: TestClient) -> None:
     assert http.post("/mcp", json={}).status_code == 401
+
+
+def start(http: TestClient, txn: str, email: str = "alex@example.com"):
+    return http.post("/xplor/login/start", data={"txn": txn, "email": email})
+
+
+def confirm(http: TestClient, txn: str, code: str):
+    return http.post(
+        "/xplor/login/confirm", data={"txn": txn, "code": code}, follow_redirects=False
+    )
+
+
+def test_login_page_names_the_client_and_its_destination(http: TestClient) -> None:
+    txn = authorize(http, register(http, name="<b>Claude</b>"))
+    r = http.get("/xplor/login", params={"txn": txn})
+    assert "&lt;b&gt;Claude&lt;/b&gt;" in r.text
+    assert "client.example" in r.text
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_no_code_is_sent_without_a_real_authorization(http: TestClient, xplor: FakeXplor) -> None:
+    assert http.get("/xplor/login", params={"txn": "made-up"}).status_code == 400
+    assert start(http, "made-up").status_code == 400
+    assert xplor.emails == []
+
+
+def test_an_abandoned_login_expires(
+    http: TestClient, xplor: FakeXplor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    txn = authorize(http, register(http))
+    monkeypatch.setattr(oauth_provider._pending_auth[txn], "expires_at", 0)
+    assert start(http, txn).status_code == 400
+    assert xplor.emails == []
+
+
+def test_codes_are_rate_limited_per_email(http: TestClient, xplor: FakeXplor) -> None:
+    client = register(http)
+    statuses = [start(http, authorize(http, client)).status_code for _ in range(6)]
+    assert statuses == [200] * 5 + [429]
+    assert len(xplor.emails) == 5
+    assert start(http, authorize(http, client), "sam@example.com").status_code == 200
+
+
+def test_a_mistyped_code_can_be_corrected(http: TestClient) -> None:
+    txn = authorize(http, register(http))
+    start(http, txn)
+    r = confirm(http, txn, "TYPO")
+    assert r.status_code == 400
+    assert "not valid" in r.text
+    assert confirm(http, txn, GOOD_CODE).status_code == 303
+
+
+def test_code_guessing_is_capped(http: TestClient) -> None:
+    txn = authorize(http, register(http))
+    start(http, txn)
+    for _ in range(MAX_CODE_ATTEMPTS):
+        assert "not valid" in confirm(http, txn, "TYPO").text
+    assert "expired" in confirm(http, txn, GOOD_CODE).text
+    assert store.load("user-1") is None
+
+
+def test_cancel_tells_the_client(http: TestClient) -> None:
+    txn = authorize(http, register(http))
+    r = http.post("/xplor/login/cancel", data={"txn": txn}, follow_redirects=False)
+    assert r.headers["location"] == f"{REDIRECT}?error=access_denied&state=xyz"
+    assert start(http, txn).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("uri", "status"),
+    [
+        ("https://client.example/cb", 201),
+        ("http://localhost:1234/cb", 201),
+        ("http://127.0.0.1/cb", 201),
+        ("cursor://anysphere.cursor/cb", 201),
+        ("http://client.example/cb", 400),
+        ("javascript:alert(1)", 400),
+    ],
+)
+def test_redirect_uris_are_checked(http: TestClient, uri: str, status: int) -> None:
+    r = http.post("/register", json={"client_name": "x", "redirect_uris": [uri]})
+    assert r.status_code == status

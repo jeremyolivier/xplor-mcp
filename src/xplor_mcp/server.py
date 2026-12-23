@@ -15,7 +15,8 @@ from starlette.responses import Response
 
 from xplor_mcp.client import XplorClient, XplorError
 from xplor_mcp.oauth import XplorOAuthProvider
-from xplor_mcp.store import device_id, load, save
+from xplor_mcp.session import renew
+from xplor_mcp.store import device_id, load
 
 BASE_URL = os.environ.get("XPLOR_MCP_BASE_URL", "http://127.0.0.1:8000")
 _ICON_PATH = Path(__file__).parent / "static" / "icon.svg"
@@ -70,12 +71,9 @@ def _session() -> Generator[XplorClient]:
     tokens = load(user_id)
     if tokens is None:
         raise XplorError("not logged in — complete the OAuth connection flow first")
-    with XplorClient(device_id=device_id()) as client:
+    with XplorClient(device_id=device_id(), renew=renew) as client:
         client.load_tokens(tokens)
-        try:
-            yield client
-        finally:
-            save(client.tokens)  # persist any refreshed access/refresh token
+        yield client
 
 
 def _account_id(client: XplorClient) -> str:

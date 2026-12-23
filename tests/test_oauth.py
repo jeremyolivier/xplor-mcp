@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
+import time
 from collections.abc import Iterator
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -12,7 +15,7 @@ from starlette.testclient import TestClient
 
 from tests.fake_xplor import GOOD_CODE, FakeXplor
 from xplor_mcp import store
-from xplor_mcp.oauth import MAX_CODE_ATTEMPTS
+from xplor_mcp.oauth import MAX_CODE_ATTEMPTS, REFRESH_TOKEN_TTL, XplorOAuthProvider
 from xplor_mcp.ratelimit import RateLimiter
 from xplor_mcp.server import mcp, oauth_provider
 
@@ -195,3 +198,62 @@ def test_cancel_tells_the_client(http: TestClient) -> None:
 def test_redirect_uris_are_checked(http: TestClient, uri: str, status: int) -> None:
     r = http.post("/register", json={"client_name": "x", "redirect_uris": [uri]})
     assert r.status_code == status
+
+
+def ping(http: TestClient, access_token: str) -> int:
+    """Status of an authenticated MCP request: 401 when the token is refused."""
+    return http.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json, text/event-stream",
+        },
+    ).status_code
+
+
+def test_tokens_survive_a_restart(http: TestClient, xplor: FakeXplor) -> None:
+    client = register(http)
+    tokens = log_in(http, client)
+    restarted = XplorOAuthProvider(base_url="http://127.0.0.1:8000")
+    assert asyncio.run(restarted.load_access_token(tokens["access_token"])) is not None
+    info = asyncio.run(restarted.get_client(client["client_id"]))
+    assert info is not None
+    assert asyncio.run(restarted.load_refresh_token(info, tokens["refresh_token"])) is not None
+
+
+def test_tokens_are_not_stored_in_clear(http: TestClient, data_dir: Path) -> None:
+    tokens = log_in(http, register(http))
+    database = (data_dir / "xplor-mcp.db").read_bytes()
+    assert tokens["access_token"].encode() not in database
+    assert tokens["refresh_token"].encode() not in database
+
+
+def test_expired_tokens_are_refused_and_purged(
+    http: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = register(http)
+    tokens = log_in(http, client)
+    later = time.time() + REFRESH_TOKEN_TTL + 10
+    monkeypatch.setattr(store.time, "time", lambda: later)
+    assert store.load_oauth_token(tokens["access_token"], "access") is None
+    assert store.load_oauth_token(tokens["refresh_token"], "refresh") is None
+
+
+def test_revoking_one_token_ends_the_whole_grant(http: TestClient) -> None:
+    client = register(http)
+    first = log_in(http, client)
+    second = refresh(http, client, first["refresh_token"]).json()
+    assert ping(http, first["access_token"]) != 401
+    r = http.post(
+        "/revoke",
+        data={
+            "token": second["refresh_token"],
+            "client_id": client["client_id"],
+            "client_secret": client["client_secret"],
+        },
+    )
+    assert r.status_code == 200
+    assert ping(http, first["access_token"]) == 401
+    assert ping(http, second["access_token"]) == 401
+    assert refresh(http, client, second["refresh_token"]).status_code == 401

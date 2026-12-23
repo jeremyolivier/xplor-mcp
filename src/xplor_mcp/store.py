@@ -1,4 +1,4 @@
-"""Local persistence for members' Xplor tokens and registered OAuth clients.
+"""Local persistence: members' Xplor tokens, OAuth clients and OAuth tokens.
 
 Backed by a single SQLite database (stdlib, no extra dependency) instead of
 one JSON file per member, mainly for atomic writes — a `.write_text()` killed
@@ -8,12 +8,16 @@ mode.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sqlite3
+import time
 import uuid
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
 from fastmcp.server.auth.auth import OAuthClientInformationFull
 
@@ -34,7 +38,30 @@ CREATE TABLE IF NOT EXISTS clients (
     client_id TEXT PRIMARY KEY,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+    grant_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    subject TEXT,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
 """
+
+TokenKind = Literal["access", "refresh"]
+
+
+@dataclass(slots=True)
+class OAuthGrant:
+    """What an OAuth token we issued gives access to."""
+
+    grant_id: str  # shared by every token descending from one login
+    client_id: str
+    scopes: list[str]
+    subject: str | None
+    expires_at: int
 
 
 def _connect() -> sqlite3.Connection:
@@ -112,6 +139,72 @@ def load_clients() -> dict[str, OAuthClientInformationFull]:
     return {
         client_id: OAuthClientInformationFull.model_validate_json(data) for client_id, data in rows
     }
+
+
+def _hash(token: str) -> str:
+    # Tokens are 256-bit random strings, so a plain fast hash is enough.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def save_oauth_token(token: str, kind: TokenKind, grant: OAuthGrant) -> None:
+    """Store a hash of a token we issued, and drop the expired ones."""
+    conn = _connect()
+    with closing(conn), conn:
+        conn.execute("DELETE FROM oauth_tokens WHERE expires_at < ?", (int(time.time()),))
+        conn.execute(
+            """
+            INSERT INTO oauth_tokens
+                (token_hash, kind, grant_id, client_id, scopes, subject, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                _hash(token),
+                kind,
+                grant.grant_id,
+                grant.client_id,
+                json.dumps(grant.scopes),
+                grant.subject,
+                grant.expires_at,
+            ),
+        )
+
+
+def load_oauth_token(token: str, kind: TokenKind) -> OAuthGrant | None:
+    """Return what an unexpired token gives access to, or None."""
+    conn = _connect()
+    with closing(conn):
+        row = conn.execute(
+            """
+            SELECT grant_id, client_id, scopes, subject, expires_at FROM oauth_tokens
+            WHERE token_hash = ? AND kind = ? AND expires_at >= ?
+            """,
+            (_hash(token), kind, int(time.time())),
+        ).fetchone()
+    if row is None:
+        return None
+    grant_id, client_id, scopes, subject, expires_at = row
+    return OAuthGrant(grant_id, client_id, json.loads(scopes), subject, expires_at)
+
+
+def consume_oauth_token(token: str) -> bool:
+    """Delete a token; False if it was already gone (used twice, or revoked)."""
+    conn = _connect()
+    with closing(conn), conn:
+        cursor = conn.execute("DELETE FROM oauth_tokens WHERE token_hash = ?", (_hash(token),))
+        return cursor.rowcount == 1
+
+
+def revoke_oauth_grant(token: str) -> None:
+    """Delete a token and every other token descending from the same login."""
+    conn = _connect()
+    with closing(conn), conn:
+        conn.execute(
+            """
+            DELETE FROM oauth_tokens
+            WHERE grant_id = (SELECT grant_id FROM oauth_tokens WHERE token_hash = ?)
+            """,
+            (_hash(token),),
+        )
 
 
 def device_id(path: Path = DEVICE_ID_PATH) -> str:

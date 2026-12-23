@@ -52,6 +52,7 @@ async def _healthz(request: Request) -> Response:
 
 
 _login = oauth_provider.login
+mcp.custom_route("/xplor/logo.png", methods=["GET"])(_login.logo)
 mcp.custom_route("/xplor/login", methods=["GET"])(_login.page)
 mcp.custom_route("/xplor/login/start", methods=["POST"])(_login.start)
 mcp.custom_route("/xplor/login/confirm", methods=["POST"])(_login.confirm)

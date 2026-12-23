@@ -16,7 +16,7 @@ from anyio.to_thread import run_sync
 from fastmcp.server.auth.auth import OAuthClientInformationFull
 from mcp.server.auth.provider import AuthorizationParams, construct_redirect_uri
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import FileResponse, RedirectResponse, Response
 from starlette.templating import Jinja2Templates
 
 from xplor_mcp.client import TokenSet, XplorClient, XplorError
@@ -27,6 +27,7 @@ from xplor_mcp.store import device_id, save
 LOGIN_TTL = 600
 MAX_CODE_ATTEMPTS = 5
 
+_LOGO_PATH = Path(__file__).parent / "static" / "xplor-active.png"
 _templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 _PAGE_HEADERS = {
@@ -63,7 +64,9 @@ IssueCode = Callable[[OAuthClientInformationFull, AuthorizationParams, str], str
 class LoginPages:
     """Turns an OAuth authorization request into an Xplor login."""
 
-    def __init__(self, issue_code: IssueCode) -> None:
+    def __init__(self, issue_code: IssueCode, site: str) -> None:
+        """`site` is the public host name, shown so members know where they are."""
+        self._site = site
         self._issue_code = issue_code
         self._authorizations: dict[str, PendingAuthorization] = {}
         self.codes_per_email = RateLimiter(limit=5, window=3600)
@@ -96,6 +99,7 @@ class LoginPages:
     ) -> Response:
         context = {
             "txn": txn,
+            "site": self._site,
             "client_name": (pending.client.client_name or "An unnamed app")[:80],
             "destination": describe(pending.params.redirect_uri),
             "email": pending.login.email if pending.login else "",
@@ -107,8 +111,11 @@ class LoginPages:
 
     def _expired_page(self, request: Request) -> Response:
         return _templates.TemplateResponse(
-            request, "expired.html", {}, status_code=400, headers=_PAGE_HEADERS
+            request, "expired.html", {"site": self._site}, status_code=400, headers=_PAGE_HEADERS
         )
+
+    async def logo(self, request: Request) -> Response:
+        return FileResponse(_LOGO_PATH, headers={"Cache-Control": "public, max-age=86400"})
 
     async def page(self, request: Request) -> Response:
         txn = request.query_params.get("txn", "")

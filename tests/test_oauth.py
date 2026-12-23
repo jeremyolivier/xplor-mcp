@@ -137,6 +137,16 @@ def test_login_page_names_the_client_and_its_destination(http: TestClient) -> No
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
 
 
+def test_login_page_says_whose_site_it_is(http: TestClient) -> None:
+    txn = authorize(http, register(http))
+    page = http.get("/xplor/login", params={"txn": txn}).text
+    assert "Log in to your Xplor Active account" in page
+    assert "<strong>127.0.0.1</strong>, an unofficial connector" in page
+    logo = http.get("/xplor/logo.png")
+    assert logo.headers["content-type"] == "image/png"
+    assert logo.content.startswith(b"\x89PNG")
+
+
 def test_no_code_is_sent_without_a_real_authorization(http: TestClient, xplor: FakeXplor) -> None:
     assert http.get("/xplor/login", params={"txn": "made-up"}).status_code == 400
     assert start(http, "made-up").status_code == 400

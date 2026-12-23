@@ -1,4 +1,4 @@
-"""Give each tool call an Xplor client, and refresh a member's tokens only once.
+"""Refresh a member's Xplor tokens only once.
 
 Tools run in worker threads, so two calls can find the same expired token. Each
 would then refresh it, and the slower one could overwrite the newer pair.

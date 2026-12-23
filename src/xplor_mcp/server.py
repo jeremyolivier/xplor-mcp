@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -23,6 +24,7 @@ from xplor_mcp.session import renew
 from xplor_mcp.store import device_id, load
 
 BASE_URL = os.environ.get("XPLOR_MCP_BASE_URL", "http://127.0.0.1:8000")
+TIMEZONE = ZoneInfo(os.environ.get("XPLOR_MCP_TIMEZONE", "Europe/Paris"))
 _ICON_PATH = Path(__file__).parent / "static" / "icon.svg"
 _ICON_URL = f"{BASE_URL.rstrip('/')}/favicon.ico"
 
@@ -113,7 +115,33 @@ def _check_bookable(slot: Slot) -> None:
 
 
 def _today() -> date:
-    return datetime.now(UTC).date()
+    return datetime.now(TIMEZONE).date()
+
+
+def _local_start(slot: Slot) -> datetime:
+    """Start of a class on the club's clock; a time without an offset already is."""
+    start = datetime.fromisoformat(slot.start)
+    return start.astimezone(TIMEZONE) if start.tzinfo else start
+
+
+def _find_class(slots: list[Slot], activity: str, day: date, time: str) -> Slot:
+    wanted = activity.casefold().strip()
+    same_day = [slot for slot in slots if _local_start(slot).date() == day]
+    at_time = [slot for slot in same_day if f"{_local_start(slot):%H:%M}" == time]
+    matches = [slot for slot in at_time if slot.activity.casefold().strip() == wanted] or [
+        slot for slot in at_time if wanted in slot.activity.casefold()
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    problem = "Several classes match" if matches else "No class matches"
+    choices = ", ".join(
+        f"{_local_start(slot):%H:%M} {slot.activity} ({slot.location})"
+        for slot in matches or same_day
+    )
+    raise ToolError(
+        f"{problem} {activity!r} on {day} at {time}. Nothing was booked. "
+        f"Classes: {choices or 'none that day'}"
+    )
 
 
 def _compact(value: Any) -> Any:
@@ -187,6 +215,30 @@ def book(slot_id: str, club_id: ClubId = None) -> str:
                 _check_bookable(slot)
         client.book(account_id, slot_id)
     return "booked"
+
+
+@mcp.tool(title="Book a class by day and time", annotations=BOOK)
+def book_class(
+    activity: Annotated[str, Field(min_length=1, description="Class name, or part of it")],
+    day: Annotated[date, Field(description="YYYY-MM-DD")],
+    time: Annotated[
+        str,
+        Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="Start on the club's clock, HH:MM"),
+    ],
+    club_id: ClubId = None,
+) -> str:
+    """Book the one class matching an activity, day and start time.
+
+    Nothing is booked when no class, or more than one, matches.
+    """
+    with _session() as client:
+        account_id = _account_id(client, club_id)
+        # Ask from the day before: around midnight Xplor may file a class under another day.
+        slots = client.list_slots(account_id, (day - timedelta(days=1)).isoformat())
+        slot = _find_class(slots, activity, day, time)
+        _check_bookable(slot)
+        client.book(account_id, slot.id)
+    return f"booked: {slot.activity}, {_local_start(slot):%Y-%m-%d %H:%M}, {slot.location}"
 
 
 @mcp.tool(title="Cancel a booking", annotations=CANCEL)

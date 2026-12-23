@@ -39,6 +39,7 @@ Only continue if you started the connection yourself.
 | `list_slots(from_date, to_date?, activity?, only_bookable?)` | Classes from a given day (`YYYY-MM-DD`), optionally filtered |
 | `upcoming_bookings(limit?)` | Your upcoming bookings (10 by default, 50 at most) |
 | `book(slot_id)` | Book a class (id from `list_slots`); refused with a reason if it is full, closed or already booked |
+| `book_class(activity, day, time)` | Book without looking up the id: `hyrox`, `2026-10-21`, `18:00`. Books only if exactly one class matches |
 | `cancel(slot_id)` | Cancel a booked class |
 
 If you belong to several clubs, every tool except `whoami` also takes a
@@ -77,6 +78,7 @@ Units for a sandboxed, unprivileged systemd service with daily backups are in
 | Variable | Default | Use |
 |---|---|---|
 | `XPLOR_MCP_BASE_URL` | `http://127.0.0.1:8000` | Public address of the server |
+| `XPLOR_MCP_TIMEZONE` | `Europe/Paris` | Clock used by `book_class` |
 | `XPLOR_MCP_DATA_DIR` | `~/.xplor-mcp` | Where the database is stored |
 
 `GET /healthz` answers `ok` while the server is up.

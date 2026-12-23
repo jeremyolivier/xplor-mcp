@@ -5,11 +5,15 @@ from __future__ import annotations
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
+from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
-from mcp.types import Icon
+from mcp.types import Icon, ToolAnnotations
+from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -32,7 +36,7 @@ mcp = FastMCP(
         "Provides access to a member's CrossFit gym account via the Xplor "
         "Active platform. Exposes tools to identify the logged-in member, "
         "browse bookable class slots, list upcoming bookings, and book or "
-        "cancel a class."
+        "cancel a class. Ask the member before booking or cancelling."
     ),
 )
 
@@ -62,38 +66,81 @@ async def _login_cancel(request: Request):
     return await oauth_provider.login_cancel(request)
 
 
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+BOOK = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
+CANCEL = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True)
+
+ClubId = Annotated[
+    str | None,
+    Field(description="Club id from whoami. Only needed when the member belongs to several clubs."),
+]
+
+
 @contextmanager
 def _session() -> Generator[XplorClient]:
     access_token = get_access_token()
     user_id = access_token.subject if access_token else None
-    if user_id is None:
-        raise XplorError("not logged in — complete the OAuth connection flow first")
-    tokens = load(user_id)
+    tokens = load(user_id) if user_id else None
     if tokens is None:
-        raise XplorError("not logged in — complete the OAuth connection flow first")
+        raise ToolError("Not logged in. Disconnect and reconnect this server to log in.")
     with XplorClient(device_id=device_id(), renew=renew) as client:
         client.load_tokens(tokens)
-        yield client
+        try:
+            yield client
+        except XplorError as e:
+            raise ToolError(str(e)) from e
 
 
-def _account_id(client: XplorClient) -> str:
-    return client.me()["accounts"][0]["id"]
+def _clubs(me: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"id": account["id"], "name": account["club"]["name"]} for account in me["accounts"]]
 
 
-@mcp.tool
-def whoami() -> str:
-    """Return the logged-in user's name and club."""
+def _account_id(client: XplorClient, club_id: str | None) -> str:
+    clubs = _clubs(client.me())
+    if not clubs:
+        raise ToolError("This Xplor account is not linked to any club.")
+    if club_id is None and len(clubs) == 1:
+        return clubs[0]["id"]
+    if any(club["id"] == club_id for club in clubs):
+        return str(club_id)
+    choices = ", ".join(f"{club['name']} (club_id={club['id']})" for club in clubs)
+    problem = "Several clubs on this account" if club_id is None else "Unknown club_id"
+    raise ToolError(f"{problem}. Choose one of: {choices}")
+
+
+def _compact(value: Any) -> Any:
+    """Drop null and empty fields, which only cost the assistant context."""
+    if isinstance(value, dict):
+        items = ((key, _compact(item)) for key, item in value.items())
+        return {key: item for key, item in items if item not in (None, "", [], {})}
+    if isinstance(value, list):
+        return [_compact(item) for item in value]
+    return value
+
+
+@mcp.tool(title="Who am I", annotations=READ)
+def whoami() -> dict[str, Any]:
+    """Return the logged-in member's name and clubs."""
     with _session() as client:
         me = client.me()
-    account = me["accounts"][0]
-    return f"{me['givenName']} {me['familyName']} — {account['club']['name']}"
+        return {"name": f"{me['givenName']} {me['familyName']}", "clubs": _clubs(me)}
 
 
-@mcp.tool
-def list_slots(from_date: str) -> list[dict[str, object]]:
-    """List bookable class slots from `from_date` (YYYY-MM-DD) onward."""
+@mcp.tool(title="List classes", annotations=READ)
+def list_slots(
+    from_date: Annotated[date, Field(description="First day, YYYY-MM-DD")],
+    to_date: Annotated[date | None, Field(description="Last day included, YYYY-MM-DD")] = None,
+    activity: Annotated[
+        str | None, Field(description="Keep classes whose name contains this text")
+    ] = None,
+    only_bookable: Annotated[bool, Field(description="Hide classes that can't be booked")] = False,
+    club_id: ClubId = None,
+) -> list[dict[str, object]]:
+    """List class slots from `from_date` onward, optionally filtered."""
+    if to_date is not None and to_date < from_date:
+        raise ToolError("to_date is before from_date.")
     with _session() as client:
-        slots = client.list_slots(_account_id(client), from_date)
+        slots = client.list_slots(_account_id(client, club_id), from_date.isoformat())
     return [
         {
             "id": slot.id,
@@ -105,29 +152,35 @@ def list_slots(from_date: str) -> list[dict[str, object]]:
             "cancellable": slot.cancellable,
         }
         for slot in slots
+        if (to_date is None or slot.start[:10] <= to_date.isoformat())
+        and (activity is None or activity.casefold() in slot.activity.casefold())
+        and (slot.bookable or not only_bookable)
     ]
 
 
-@mcp.tool
-def upcoming_bookings() -> list[dict[str, object]]:
+@mcp.tool(title="List my bookings", annotations=READ)
+def upcoming_bookings(
+    limit: Annotated[int, Field(ge=1, le=50, description="Maximum number of bookings")] = 10,
+    club_id: ClubId = None,
+) -> list[dict[str, object]]:
     """List the member's upcoming bookings."""
     with _session() as client:
-        return client.upcoming_bookings(_account_id(client))
+        return _compact(client.upcoming_bookings(_account_id(client, club_id), page_size=limit))
 
 
-@mcp.tool
-def book(slot_id: str) -> str:
+@mcp.tool(title="Book a class", annotations=BOOK)
+def book(slot_id: str, club_id: ClubId = None) -> str:
     """Book a class slot by its id, as returned by list_slots."""
     with _session() as client:
-        client.book(_account_id(client), slot_id)
+        client.book(_account_id(client, club_id), slot_id)
     return "booked"
 
 
-@mcp.tool
-def cancel(slot_id: str) -> str:
+@mcp.tool(title="Cancel a booking", annotations=CANCEL)
+def cancel(slot_id: str, club_id: ClubId = None) -> str:
     """Cancel a previously booked class slot by its id."""
     with _session() as client:
-        client.cancel(_account_id(client), slot_id)
+        client.cancel(_account_id(client, club_id), slot_id)
     return "cancelled"
 
 

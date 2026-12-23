@@ -5,9 +5,9 @@ Completing the OAuth authorization flow *is* logging into Xplor: the
 third-party identity provider. Each issued token carries the Xplor
 member's own user id as its `subject`, so tools can look up the right
 member's Xplor tokens instead of a single shared one (see `server.py`).
-Transaction/code/token bookkeeping is in-memory and resets on server
-restart; only registered DCR clients and each member's Xplor tokens are
-persisted to disk (`store.py`).
+Logins in progress are in-memory and reset on server restart. Registered DCR
+clients, hashes of the tokens we issue and each member's Xplor tokens are
+persisted to disk (`store.py`), so members stay connected across restarts.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from fastmcp.server.auth.auth import (
     ClientRegistrationOptions,
     OAuthClientInformationFull,
     OAuthProvider,
+    RevocationOptions,
+    TokenError,
 )
 from fastmcp.server.auth.auth import (
     RefreshToken as RefreshTokenModel,
@@ -41,11 +43,22 @@ from starlette.templating import Jinja2Templates
 
 from xplor_mcp.client import TokenSet, XplorClient, XplorError
 from xplor_mcp.ratelimit import RateLimiter
-from xplor_mcp.store import device_id, load_clients, save, save_client
+from xplor_mcp.store import (
+    OAuthGrant,
+    consume_oauth_token,
+    device_id,
+    load_clients,
+    load_oauth_token,
+    revoke_oauth_grant,
+    save,
+    save_client,
+    save_oauth_token,
+)
 
 _templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 ACCESS_TOKEN_TTL = 3600
+REFRESH_TOKEN_TTL = 60 * 24 * 3600  # renewed at each use
 AUTH_CODE_TTL = 300
 LOGIN_TTL = 600
 MAX_CODE_ATTEMPTS = 5
@@ -103,14 +116,13 @@ class XplorOAuthProvider(OAuthProvider):
         super().__init__(
             base_url=base_url,
             client_registration_options=ClientRegistrationOptions(enabled=True),
+            revocation_options=RevocationOptions(enabled=True),
         )
         self._clients: dict[str, OAuthClientInformationFull] = load_clients()
         self._pending_auth: dict[str, _PendingAuthorization] = {}
         self._codes_per_email = RateLimiter(limit=5, window=3600)
         self._codes_per_address = RateLimiter(limit=20, window=3600)
         self._auth_codes: dict[str, AuthorizationCode] = {}
-        self._access_tokens: dict[str, AccessToken] = {}
-        self._refresh_tokens: dict[str, RefreshTokenModel] = {}
 
     # -- dynamic client registration --------------------------------------
 
@@ -133,6 +145,8 @@ class XplorOAuthProvider(OAuthProvider):
         now = time.time()
         for old in [t for t, pending in self._pending_auth.items() if pending.expires_at < now]:
             del self._pending_auth[old]
+        for old in [c for c, code in self._auth_codes.items() if code.expires_at < now]:
+            del self._auth_codes[old]
         txn = secrets.token_urlsafe(32)
         self._pending_auth[txn] = _PendingAuthorization(client=client, params=params)
         return f"{str(self.base_url).rstrip('/')}/xplor/login?txn={txn}"
@@ -148,26 +162,42 @@ class XplorOAuthProvider(OAuthProvider):
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
     ) -> OAuthToken:
-        del self._auth_codes[authorization_code.code]  # one-time use
+        if self._auth_codes.pop(authorization_code.code, None) is None:  # one-time use
+            raise TokenError("invalid_grant", "authorization code already used")
         return self._issue_tokens(
-            client.client_id, authorization_code.scopes, authorization_code.subject
+            secrets.token_hex(16),
+            client.client_id,
+            authorization_code.scopes,
+            authorization_code.subject,
         )
 
     # -- tokens -------------------------------------------------------
 
     async def load_access_token(self, token: str) -> AccessToken | None:
-        access = self._access_tokens.get(token)
-        if access is None or (access.expires_at and access.expires_at < time.time()):
+        grant = load_oauth_token(token, "access")
+        if grant is None:
             return None
-        return access
+        return AccessToken(
+            token=token,
+            client_id=grant.client_id,
+            scopes=grant.scopes,
+            expires_at=grant.expires_at,
+            subject=grant.subject,
+        )
 
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
     ) -> RefreshTokenModel | None:
-        token = self._refresh_tokens.get(refresh_token)
-        if token is None or token.client_id != client.client_id:
+        grant = load_oauth_token(refresh_token, "refresh")
+        if grant is None or grant.client_id != client.client_id:
             return None
-        return token
+        return RefreshTokenModel(
+            token=refresh_token,
+            client_id=grant.client_id,
+            scopes=grant.scopes,
+            expires_at=grant.expires_at,
+            subject=grant.subject,
+        )
 
     async def exchange_refresh_token(
         self,
@@ -175,25 +205,29 @@ class XplorOAuthProvider(OAuthProvider):
         refresh_token: RefreshTokenModel,
         scopes: list[str],
     ) -> OAuthToken:
-        del self._refresh_tokens[refresh_token.token]
-        return self._issue_tokens(client.client_id, scopes, refresh_token.subject)
+        grant = load_oauth_token(refresh_token.token, "refresh")
+        if grant is None or not consume_oauth_token(refresh_token.token):
+            raise TokenError("invalid_grant", "refresh token already used")
+        return self._issue_tokens(grant.grant_id, client.client_id, scopes, grant.subject)
 
     async def revoke_token(self, token: AccessToken | RefreshTokenModel) -> None:
-        self._access_tokens.pop(token.token, None)
-        self._refresh_tokens.pop(token.token, None)
+        revoke_oauth_grant(token.token)
 
-    def _issue_tokens(self, client_id: str, scopes: list[str], subject: str | None) -> OAuthToken:
+    def _issue_tokens(
+        self, grant_id: str, client_id: str, scopes: list[str], subject: str | None
+    ) -> OAuthToken:
+        now = int(time.time())
         access_token = secrets.token_urlsafe(32)
         refresh_token = secrets.token_urlsafe(32)
-        self._access_tokens[access_token] = AccessToken(
-            token=access_token,
-            client_id=client_id,
-            scopes=scopes,
-            expires_at=int(time.time() + ACCESS_TOKEN_TTL),
-            subject=subject,
+        save_oauth_token(
+            access_token,
+            "access",
+            OAuthGrant(grant_id, client_id, scopes, subject, now + ACCESS_TOKEN_TTL),
         )
-        self._refresh_tokens[refresh_token] = RefreshTokenModel(
-            token=refresh_token, client_id=client_id, scopes=scopes, subject=subject
+        save_oauth_token(
+            refresh_token,
+            "refresh",
+            OAuthGrant(grant_id, client_id, scopes, subject, now + REFRESH_TOKEN_TTL),
         )
         return OAuthToken(
             access_token=access_token,

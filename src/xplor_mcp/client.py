@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Self
 from urllib.parse import quote
@@ -78,7 +79,13 @@ class XplorClient:
         device_id: str,
         app_version: str = "2026.10.5",
         transport: httpx2.BaseTransport | None = None,
+        renew: Callable[[XplorClient], None] | None = None,
     ) -> None:
+        """`renew` replaces the default `refresh()` when the access token expires.
+
+        It lets a caller that shares tokens between clients coordinate the refresh.
+        """
+        self._renew = renew or XplorClient.refresh
         self._tokens: TokenSet | None = None
         self._http = httpx2.Client(
             base_url=BASE_URL,
@@ -206,7 +213,7 @@ class XplorClient:
         if not authenticated:
             return {}
         if self.tokens.expired:
-            self.refresh()
+            self._renew(self)
         return {"authorization": f"Bearer {self.tokens.access_token}"}
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:

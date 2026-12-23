@@ -17,6 +17,7 @@ dependencies = [
 xplor-mcp = "xplor_mcp.server:main"
 xplor-login = "xplor_mcp.login:main"
 xplor-mcp-server = "xplor_mcp.server:main"
+xplor-backup = "xplor_mcp.backup:main"
 
 [build-system]
 requires = ["uv_build>=0.12.21,<0.13.0"]

@@ -82,6 +82,45 @@ def test_book_leaves_unlisted_classes_to_xplor(xplor: FakeXplor) -> None:
     assert xplor.calls[-1][1].endswith("/later/book")
 
 
+def test_book_class_finds_the_slot_on_the_club_clock(xplor: FakeXplor) -> None:
+    # 18:00 UTC is 20:00 in Paris in October.
+    assert call("book_class", activity="hyrox", day="2026-10-21", time="20:00") == (
+        "booked: Hyrox, 2026-10-21 20:00, Main room"
+    )
+    assert xplor.calls[-1][1].endswith("/b/2+=/book")
+
+
+def test_book_class_accepts_times_without_an_offset(xplor: FakeXplor) -> None:
+    xplor.slots[1]["startDate"] = "2026-10-21T18:00:00"
+    assert "18:00" in call("book_class", activity="hyrox", day="2026-10-21", time="18:00")
+
+
+def test_book_class_prefers_the_exact_name(xplor: FakeXplor) -> None:
+    xplor.slots.append(slot("e/5+=", "2026-10-20", "WOD Team"))
+    call("book_class", activity="wod", day="2026-10-20", time="20:00")
+    assert xplor.calls[-1][1].endswith("/a/1+=/book")
+
+
+@pytest.mark.parametrize(
+    ("activity", "day", "time", "message"),
+    [
+        ("yoga", "2026-10-20", "20:00", "No class matches.*20:00 WOD"),
+        ("wod", "2026-10-20", "18:00", "No class matches.*20:00 WOD"),
+        ("wod", "2026-10-25", "20:00", "none that day"),
+        ("wo", "2026-10-20", "20:00", "Several classes match.*WOD.*WOD Team"),
+        ("wod", "2026-10-22", "20:00", "Already booked"),
+        ("wod", "2026-10-20", "8pm", "time"),
+    ],
+)
+def test_book_class_never_guesses(
+    xplor: FakeXplor, activity: str, day: str, time: str, message: str
+) -> None:
+    xplor.slots.append(slot("e/5+=", "2026-10-20", "WOD Team"))
+    with pytest.raises(ToolError, match=message):
+        call("book_class", activity=activity, day=day, time=time)
+    assert not [path for method, path in xplor.calls if method == "POST"]
+
+
 def test_several_clubs_need_a_choice(xplor: FakeXplor) -> None:
     xplor.accounts.append({"id": "acc-2", "club": {"name": "Other Gym"}})
     with pytest.raises(ToolError, match="Other Gym"):
@@ -109,5 +148,6 @@ def test_only_booking_tools_are_declared_as_writing() -> None:
         "list_slots": (True, None),
         "upcoming_bookings": (True, None),
         "book": (False, False),
+        "book_class": (False, False),
         "cancel": (False, True),
     }

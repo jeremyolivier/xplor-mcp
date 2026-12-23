@@ -68,4 +68,8 @@ Tokens are stored in a local SQLite database at `~/.xplor-mcp/xplor-mcp.db`
 uv run ruff check .
 uv run ruff format .
 uv run ty check
+uv run pytest
 ```
+
+Tests run against an in-memory fake of the Xplor API (`tests/fake_xplor.py`), so
+they need neither network access nor an account. CI runs the same four commands.

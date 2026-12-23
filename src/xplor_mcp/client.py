@@ -64,7 +64,12 @@ class Slot:
 class XplorClient:
     """Sync client for the Xplor Active member API."""
 
-    def __init__(self, device_id: str, app_version: str = "2026.10.5") -> None:
+    def __init__(
+        self,
+        device_id: str,
+        app_version: str = "2026.10.5",
+        transport: httpx2.BaseTransport | None = None,
+    ) -> None:
         self._tokens: TokenSet | None = None
         self._http = httpx2.Client(
             base_url=BASE_URL,
@@ -79,6 +84,7 @@ class XplorClient:
                 "user-agent": "xplor-mcp/0.1",
             },
             timeout=15.0,
+            transport=transport,
         )
 
     def __enter__(self) -> Self:

@@ -133,9 +133,7 @@ class XplorOAuthProvider(OAuthProvider):
         self._access_tokens.pop(token.token, None)
         self._refresh_tokens.pop(token.token, None)
 
-    def _issue_tokens(
-        self, client_id: str, scopes: list[str], subject: str | None
-    ) -> OAuthToken:
+    def _issue_tokens(self, client_id: str, scopes: list[str], subject: str | None) -> OAuthToken:
         access_token = secrets.token_urlsafe(32)
         refresh_token = secrets.token_urlsafe(32)
         self._access_tokens[access_token] = AccessToken(
@@ -169,9 +167,7 @@ class XplorOAuthProvider(OAuthProvider):
         with XplorClient(device_id=device_id()) as client:
             request_id, secret = client.request_login_code(email)
         self._pending_login[txn] = _PendingXplorLogin(request_id, secret, email)
-        return _templates.TemplateResponse(
-            request, "login_code.html", {"txn": txn, "email": email}
-        )
+        return _templates.TemplateResponse(request, "login_code.html", {"txn": txn, "email": email})
 
     async def login_confirm(self, request: Request) -> Response:
         form = await request.form()

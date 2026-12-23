@@ -23,7 +23,7 @@ from fastmcp.server.auth.auth import OAuthClientInformationFull
 
 from xplor_mcp.client import TokenSet
 
-CONFIG_DIR = Path.home() / ".xplor-mcp"
+CONFIG_DIR = Path(os.environ.get("XPLOR_MCP_DATA_DIR") or Path.home() / ".xplor-mcp")
 DB_PATH = CONFIG_DIR / "xplor-mcp.db"
 DEVICE_ID_PATH = CONFIG_DIR / "device_id"
 

@@ -15,7 +15,7 @@ from fastmcp.server.dependencies import get_access_token
 from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import PlainTextResponse, Response
 
 from xplor_mcp.client import XplorClient, XplorError
 from xplor_mcp.oauth import XplorOAuthProvider
@@ -44,6 +44,11 @@ mcp = FastMCP(
 @mcp.custom_route("/favicon.ico", methods=["GET"])
 async def _favicon(request: Request) -> Response:
     return Response(_ICON_PATH.read_text(), media_type="image/svg+xml")
+
+
+@mcp.custom_route("/healthz", methods=["GET"])
+async def _healthz(request: Request) -> Response:
+    return PlainTextResponse("ok")
 
 
 @mcp.custom_route("/xplor/login", methods=["GET"])

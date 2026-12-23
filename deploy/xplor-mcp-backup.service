@@ -1,0 +1,18 @@
+[Unit]
+Description=Back up the Xplor MCP database
+
+[Service]
+Type=oneshot
+User=xplor-mcp
+Group=xplor-mcp
+Environment=XPLOR_MCP_DATA_DIR=/var/lib/xplor-mcp
+ExecStart=/opt/xplor-mcp/.venv/bin/xplor-backup
+StateDirectory=xplor-mcp
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

@@ -1,0 +1,46 @@
+[Unit]
+Description=Xplor MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xplor-mcp
+Group=xplor-mcp
+WorkingDirectory=/opt/xplor-mcp
+# Public address of the server. Adapt it with `systemctl edit xplor-mcp`.
+Environment=XPLOR_MCP_BASE_URL=https://xplor-mcp.tail4724e6.ts.net
+Environment=XPLOR_MCP_DATA_DIR=/var/lib/xplor-mcp
+Environment=HOME=/var/lib/xplor-mcp
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/xplor-mcp/.venv/bin/fastmcp run src/xplor_mcp/server.py --transport http --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=3
+
+StateDirectory=xplor-mcp
+StateDirectoryMode=0700
+UMask=0077
+
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

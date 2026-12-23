@@ -69,6 +69,18 @@ slots = client.list_slots(account_id, from_date="2026-10-20")
 Tokens are stored in a local SQLite database at `~/.xplor-mcp/xplor-mcp.db`
 (never in this repo), keyed by Xplor user id, and reused automatically.
 
+## Run your own server
+
+Units for a sandboxed, unprivileged systemd service with daily backups are in
+[`deploy/`](deploy/README.md). Settings:
+
+| Variable | Default | Use |
+|---|---|---|
+| `XPLOR_MCP_BASE_URL` | `http://127.0.0.1:8000` | Public address of the server |
+| `XPLOR_MCP_DATA_DIR` | `~/.xplor-mcp` | Where the database is stored |
+
+`GET /healthz` answers `ok` while the server is up.
+
 ## Dev
 
 ```bash

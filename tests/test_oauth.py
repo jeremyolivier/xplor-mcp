@@ -257,3 +257,7 @@ def test_revoking_one_token_ends_the_whole_grant(http: TestClient) -> None:
     assert ping(http, first["access_token"]) == 401
     assert ping(http, second["access_token"]) == 401
     assert refresh(http, client, second["refresh_token"]).status_code == 401
+
+
+def test_healthz(http: TestClient) -> None:
+    assert http.get("/healthz").text == "ok"

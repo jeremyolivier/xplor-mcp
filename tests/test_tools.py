@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import date
 from typing import Any
 
 import pytest
@@ -9,7 +10,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.auth import AccessToken
 
-from tests.fake_xplor import FakeXplor
+from tests.fake_xplor import FakeXplor, slot
 from xplor_mcp import server, store
 from xplor_mcp.client import TokenSet
 
@@ -18,6 +19,7 @@ from xplor_mcp.client import TokenSet
 def member(xplor: FakeXplor, monkeypatch: pytest.MonkeyPatch) -> None:
     token = AccessToken(token="t", client_id="c", scopes=[], subject="user-1")
     monkeypatch.setattr(server, "get_access_token", lambda: token)
+    monkeypatch.setattr(server, "_today", lambda: date(2026, 10, 20))
     store.save(TokenSet("access-0", "refresh-0", "user-1", time.time() + 600))
 
 
@@ -64,6 +66,20 @@ def test_book_and_cancel(xplor: FakeXplor) -> None:
         "book",
         "cancel",
     ]
+
+
+def test_book_refuses_a_class_that_cannot_be_booked(xplor: FakeXplor) -> None:
+    xplor.slots.append(slot("d/4+=", "2026-10-23", "Yoga", bookable=False))
+    with pytest.raises(ToolError, match="Yoga.*full, or booking is closed"):
+        call("book", slot_id="d/4+=")
+    with pytest.raises(ToolError, match="Already booked: WOD"):
+        call("book", slot_id="c/3+=")
+    assert not [path for method, path in xplor.calls if method == "POST"]
+
+
+def test_book_leaves_unlisted_classes_to_xplor(xplor: FakeXplor) -> None:
+    assert call("book", slot_id="later") == "booked"
+    assert xplor.calls[-1][1].endswith("/later/book")
 
 
 def test_several_clubs_need_a_choice(xplor: FakeXplor) -> None:

@@ -14,7 +14,9 @@ import httpx2
 GOOD_CODE = "ABC123"
 
 
-def _slot(slot_id: str, day: str, activity: str, bookable: bool = True) -> dict[str, Any]:
+def slot(
+    slot_id: str, day: str, activity: str, bookable: bool = True, booked: bool = False
+) -> dict[str, Any]:
     return {
         "id": slot_id,
         "startDate": f"{day}T18:00:00Z",
@@ -22,7 +24,7 @@ def _slot(slot_id: str, day: str, activity: str, bookable: bool = True) -> dict[
         "activity": {"name": activity},
         "locationName": "Main room",
         "bookable": bookable,
-        "cancellable": not bookable,
+        "cancellable": booked,
     }
 
 
@@ -35,9 +37,9 @@ class FakeXplor:
         self.valid_refresh_token = "refresh-0"
         self.accounts = [{"id": "acc-1", "club": {"name": "Demo Gym"}}]
         self.slots = [
-            _slot("a/1+=", "2026-10-20", "WOD"),
-            _slot("b/2+=", "2026-10-21", "Hyrox"),
-            _slot("c/3+=", "2026-10-22", "WOD", bookable=False),
+            slot("a/1+=", "2026-10-20", "WOD"),
+            slot("b/2+=", "2026-10-21", "Hyrox"),
+            slot("c/3+=", "2026-10-22", "WOD", bookable=False, booked=True),
         ]
         self.bookings: list[dict[str, Any]] = [
             {"id": "c/3+=", "startDate": "2026-10-22T18:00:00Z", "note": None, "guests": []}

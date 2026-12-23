@@ -38,7 +38,7 @@ Only continue if you started the connection yourself.
 | `whoami()` | Your name and clubs |
 | `list_slots(from_date, to_date?, activity?, only_bookable?)` | Classes from a given day (`YYYY-MM-DD`), optionally filtered |
 | `upcoming_bookings(limit?)` | Your upcoming bookings (10 by default, 50 at most) |
-| `book(slot_id)` | Book a class (id from `list_slots`) |
+| `book(slot_id)` | Book a class (id from `list_slots`); refused with a reason if it is full, closed or already booked |
 | `cancel(slot_id)` | Cancel a booked class |
 
 If you belong to several clubs, every tool except `whoami` also takes a

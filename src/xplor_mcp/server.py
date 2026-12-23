@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -17,7 +17,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
-from xplor_mcp.client import XplorClient, XplorError
+from xplor_mcp.client import Slot, XplorClient, XplorError
 from xplor_mcp.oauth import XplorOAuthProvider
 from xplor_mcp.session import renew
 from xplor_mcp.store import device_id, load
@@ -100,6 +100,21 @@ def _account_id(client: XplorClient, club_id: str | None) -> str:
     raise ToolError(f"{problem}. Choose one of: {choices}")
 
 
+def _check_bookable(slot: Slot) -> None:
+    if slot.bookable:
+        return
+    if slot.cancellable:
+        raise ToolError(f"Already booked: {slot.activity}, {slot.start}.")
+    raise ToolError(
+        f"{slot.activity}, {slot.start} can't be booked: it is full, or booking is closed. "
+        "Nothing was booked."
+    )
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
 def _compact(value: Any) -> Any:
     """Drop null and empty fields, which only cost the assistant context."""
     if isinstance(value, dict):
@@ -164,7 +179,12 @@ def upcoming_bookings(
 def book(slot_id: str, club_id: ClubId = None) -> str:
     """Book a class slot by its id, as returned by list_slots."""
     with _session() as client:
-        client.book(_account_id(client, club_id), slot_id)
+        account_id = _account_id(client, club_id)
+        # A slot missing from the list isn't refused here: Xplor has the last word.
+        for slot in client.list_slots(account_id, _today().isoformat()):
+            if slot.id == slot_id:
+                _check_bookable(slot)
+        client.book(account_id, slot_id)
     return "booked"
 
 

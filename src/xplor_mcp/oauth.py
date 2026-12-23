@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import secrets
 import time
+from urllib.parse import urlsplit
 
 from fastmcp.server.auth.auth import (
     AccessToken,
@@ -59,7 +60,7 @@ class XplorOAuthProvider(OAuthProvider):
             revocation_options=RevocationOptions(enabled=True),
         )
         self._clients: dict[str, OAuthClientInformationFull] = load_clients()
-        self.login = LoginPages(self._issue_code)
+        self.login = LoginPages(self._issue_code, site=urlsplit(base_url).hostname or base_url)
         self._auth_codes: dict[str, AuthorizationCode] = {}
 
     # -- dynamic client registration --------------------------------------

@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
   <h1>Check your inbox</h1>
-  <p class="subtitle">Enter the code we sent to {{ email }} to connect
-    <strong>{{ client_name }}</strong> ({{ destination }}).</p>
+  <p class="subtitle">Enter the code Xplor sent to {{ email }} to connect
+    your Xplor Active account to <strong>{{ client_name }}</strong> ({{ destination }}).</p>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="/xplor/login/confirm">
     <input type="hidden" name="txn" value="{{ txn }}">
-    <label for="code">Code</label>
+    <label for="code">Xplor code</label>
     <input id="code" type="text" name="code" placeholder="ABC123" required autofocus
            autocomplete="one-time-code">
     <button type="submit">Confirm</button>

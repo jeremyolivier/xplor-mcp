@@ -35,11 +35,15 @@ Only continue if you started the connection yourself.
 
 | Tool | What it does |
 |---|---|
-| `whoami` | Your name and club |
-| `list_slots(from_date)` | Bookable classes from a given date (`YYYY-MM-DD`) |
-| `upcoming_bookings()` | Your upcoming bookings |
+| `whoami()` | Your name and clubs |
+| `list_slots(from_date, to_date?, activity?, only_bookable?)` | Classes from a given day (`YYYY-MM-DD`), optionally filtered |
+| `upcoming_bookings(limit?)` | Your upcoming bookings (10 by default, 50 at most) |
 | `book(slot_id)` | Book a class (id from `list_slots`) |
 | `cancel(slot_id)` | Cancel a booked class |
+
+If you belong to several clubs, every tool except `whoami` also takes a
+`club_id`, listed by `whoami`. Tools declare whether they only read data or
+change your bookings, so clients can ask for confirmation.
 
 ## Use the Python client directly, without MCP
 

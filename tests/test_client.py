@@ -5,7 +5,7 @@ import time
 import httpx2
 import pytest
 
-from tests.fake_xplor import GOOD_CODE, FakeXplor
+from tests.fake_xplor import GOOD_CODE, FakeXplor, slot
 from xplor_mcp.client import TokenSet, XplorClient, XplorError
 
 
@@ -60,6 +60,28 @@ def test_slots_are_parsed_and_ids_are_escaped() -> None:
         ("POST", "/members/v2/user_accounts/acc-1/bookings/slots/b/2+=/book"),
         ("POST", "/members/v2/user_accounts/acc-1/bookings/slots/b/2+=/cancel"),
     ]
+
+
+def test_slots_cover_the_whole_period_across_empty_days() -> None:
+    fake = FakeXplor()
+    days = ["2026-12-28", "2026-12-31", "2027-01-04", "2027-01-11", "2027-01-12", "2027-01-31"]
+    fake.slots = [slot(day, day, "WOD") for day in [*days, "2027-02-01"]]
+    with _client(fake) as client:
+        assert [s.id for s in client.list_slots("acc-1", "2026-12-28", "2027-01-31")] == days
+        assert fake.windows == [
+            ("2026-12-28", "2027-01-11"),
+            ("2027-01-12", "2027-01-26"),
+            ("2027-01-27", "2027-01-31"),
+        ]
+        assert [s.id for s in client.list_slots("acc-1", "2026-12-31", "2026-12-31")] == days[1:2]
+
+
+def test_a_class_returned_twice_is_listed_once() -> None:
+    fake = FakeXplor()
+    fake.slots = [slot("same", "2026-10-20", "WOD"), slot("same", "2026-11-10", "WOD")]
+    with _client(fake) as client:
+        assert len(client.list_slots("acc-1", "2026-10-20", "2026-11-20")) == 1
+    assert len(fake.windows) == 3
 
 
 def test_network_failure_becomes_an_xplor_error() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Any, Self
 from urllib.parse import quote
 
@@ -12,6 +13,9 @@ import httpx2
 
 BASE_URL = "https://api.xplor-active.com"
 APP_SPACE_ID = "xplor"
+
+# Xplor refuses a `to` more than 15 days after `from`.
+SLOTS_WINDOW_DAYS = 15
 
 # Static OAuth client credentials baked into the Android app (not per-user).
 CLIENT_ID = "5ced2ad22d554a3cd3412d66c7de149a"
@@ -186,13 +190,31 @@ class XplorClient:
         )
         return r["items"]
 
-    def list_slots(self, user_account_id: str, from_date: str) -> list[Slot]:
-        """List bookable class slots from `from_date` (YYYY-MM-DD) onward."""
-        r = self._get(
-            f"/members/v2/user_accounts/{user_account_id}/bookings/slots",
-            params={"from": from_date},
-        )
-        return [Slot.from_json(item) for item in r["items"]]
+    def list_slots(
+        self, user_account_id: str, from_date: str, to_date: str | None = None
+    ) -> list[Slot]:
+        """List class slots from `from_date` to `to_date` included (YYYY-MM-DD).
+
+        Without `to_date`, Xplor returns three days. Long periods take one request
+        per `SLOTS_WINDOW_DAYS`.
+        """
+        path = f"/members/v2/user_accounts/{user_account_id}/bookings/slots"
+        if to_date is None:
+            windows = [{"from": from_date}]
+        else:
+            first, last = date.fromisoformat(from_date), date.fromisoformat(to_date)
+            starts = [
+                first + timedelta(days=offset)
+                for offset in range(0, (last - first).days + 1, SLOTS_WINDOW_DAYS)
+            ]
+            longest = timedelta(days=SLOTS_WINDOW_DAYS - 1)
+            windows = [
+                {"from": f"{start}", "to": f"{start + min(longest, last - start)}"}
+                for start in starts
+            ]
+        items = [item for window in windows for item in self._get(path, params=window)["items"]]
+        # Keyed by id, so a class returned by two windows is listed once.
+        return list({item["id"]: Slot.from_json(item) for item in items}.values())
 
     def book(self, user_account_id: str, slot_id: str) -> None:
         self._post(

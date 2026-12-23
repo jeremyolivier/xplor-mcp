@@ -53,6 +53,15 @@ def test_list_slots_rejects_bad_dates() -> None:
         call("list_slots", from_date="tomorrow")
     with pytest.raises(ToolError, match="before"):
         call("list_slots", from_date="2026-10-20", to_date="2026-10-19")
+    with pytest.raises(ToolError, match="92 days at most"):
+        call("list_slots", from_date="2026-10-20", to_date="2027-01-20")
+    assert len(call("list_slots", from_date="2026-10-20", to_date="2027-01-19")) == 3
+
+
+def test_list_slots_returns_the_whole_period(xplor: FakeXplor) -> None:
+    xplor.slots.append(slot("later", "2026-11-15", "WOD"))
+    listed = call("list_slots", from_date="2026-10-20", to_date="2026-11-15")
+    assert [s["id"] for s in listed] == ["a/1+=", "b/2+=", "c/3+=", "later"]
 
 
 def test_upcoming_bookings_drops_empty_fields() -> None:
@@ -72,6 +81,9 @@ def test_book_refuses_a_class_that_cannot_be_booked(xplor: FakeXplor) -> None:
     xplor.slots.append(slot("d/4+=", "2026-10-23", "Yoga", bookable=False))
     with pytest.raises(ToolError, match="Yoga.*full, or booking is closed"):
         call("book", slot_id="d/4+=")
+    xplor.slots.append(slot("f/6+=", "2026-11-03", "Pilates", bookable=False))
+    with pytest.raises(ToolError, match="Pilates.*full, or booking is closed"):
+        call("book", slot_id="f/6+=")
     with pytest.raises(ToolError, match="Already booked: WOD"):
         call("book", slot_id="c/3+=")
     assert not [path for method, path in xplor.calls if method == "POST"]

@@ -36,9 +36,9 @@ Only continue if you started the connection yourself.
 | Tool | What it does |
 |---|---|
 | `whoami()` | Your name and clubs |
-| `list_slots(from_date, to_date?, activity?, only_bookable?)` | Classes from a given day (`YYYY-MM-DD`), optionally filtered |
+| `list_slots(from_date, to_date?, activity?, only_bookable?)` | Classes from `from_date` to `to_date` included (`YYYY-MM-DD`), 92 days at most, optionally filtered. Without `to_date`: 3 days |
 | `upcoming_bookings(limit?)` | Your upcoming bookings (10 by default, 50 at most) |
-| `book(slot_id)` | Book a class (id from `list_slots`); refused with a reason if it is full, closed or already booked |
+| `book(slot_id)` | Book a class (id from `list_slots`); refused with a reason if it is full, closed or already booked (checked for the next 15 days, today included; beyond that, Xplor decides) |
 | `book_class(activity, day, time)` | Book without looking up the id: `hyrox`, `2026-10-21`, `18:00`. Books only if exactly one class matches |
 | `cancel(slot_id)` | Cancel a booked class |
 
